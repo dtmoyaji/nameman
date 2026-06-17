@@ -277,6 +277,21 @@ function moveVerticalBoundary(
   }
 }
 
+/** 同一水平線（上辺 y または下辺 y+h）に乗るコマ ID を返す */
+function panelIdsOnHorizontalLine(
+  panels: PanelRectRef[],
+  lineY: number,
+  edge: "top" | "bottom",
+  origins: Map<string, Rect>,
+): string[] {
+  return panels
+    .filter((p) => {
+      const r = origins.get(p.id)!;
+      return edge === "top" ? edgesMatch(r.y, lineY) : edgesMatch(r.y + r.h, lineY);
+    })
+    .map((p) => p.id);
+}
+
 function moveHorizontalBoundary(
   panels: PanelRectRef[],
   panelId: string,
@@ -287,39 +302,30 @@ function moveHorizontalBoundary(
   minSize: number,
 ): void {
   const a0 = origins.get(panelId)!;
-  const aCur = rects.get(panelId)!;
+  const lineY = side === "bottom" ? a0.y + a0.h : a0.y;
 
-  if (side === "bottom") {
-    const neighborIds = findPanelNeighbors(panels, panelId, "bottom");
-    const minY = a0.y + minSize;
-    let maxY = 1;
-    for (const id of neighborIds) {
-      const b0 = origins.get(id)!;
-      maxY = Math.min(maxY, b0.y + b0.h - minSize);
-    }
-    const y = clamp(boundaryY, minY, maxY);
+  const aboveIds = panelIdsOnHorizontalLine(panels, lineY, "bottom", origins);
+  const belowIds = panelIdsOnHorizontalLine(panels, lineY, "top", origins);
 
-    rects.set(panelId, { x: aCur.x, y: a0.y, w: aCur.w, h: y - a0.y });
-    for (const id of neighborIds) {
-      const b0 = origins.get(id)!;
-      rects.set(id, { x: b0.x, y, w: b0.w, h: b0.y + b0.h - y });
-    }
-    return;
-  }
-
-  const neighborIds = findPanelNeighbors(panels, panelId, "top");
   let minY = 0;
-  const maxY = a0.y + a0.h - minSize;
-  for (const id of neighborIds) {
-    const b0 = origins.get(id)!;
-    minY = Math.max(minY, b0.y + minSize);
+  for (const id of aboveIds) {
+    const p0 = origins.get(id)!;
+    minY = Math.max(minY, p0.y + minSize);
+  }
+  let maxY = 1;
+  for (const id of belowIds) {
+    const p0 = origins.get(id)!;
+    maxY = Math.min(maxY, p0.y + p0.h - minSize);
   }
   const y = clamp(boundaryY, minY, maxY);
 
-  rects.set(panelId, { x: aCur.x, y, w: aCur.w, h: a0.y + a0.h - y });
-  for (const id of neighborIds) {
-    const b0 = origins.get(id)!;
-    rects.set(id, { x: b0.x, y: b0.y, w: b0.w, h: y - b0.y });
+  for (const id of aboveIds) {
+    const p0 = origins.get(id)!;
+    rects.set(id, { x: p0.x, y: p0.y, w: p0.w, h: y - p0.y });
+  }
+  for (const id of belowIds) {
+    const p0 = origins.get(id)!;
+    rects.set(id, { x: p0.x, y, w: p0.w, h: p0.y + p0.h - y });
   }
 }
 
