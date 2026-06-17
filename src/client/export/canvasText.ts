@@ -1,78 +1,161 @@
-import { measureBubbleTextBlock } from "../ui/bubbleTextStyle.ts";
 import { textFontFamily } from "../core/textFonts.ts";
+import type { BubbleTextStyleOptions } from "../ui/bubbleTextStyle.ts";
 import type { ObjectTextRegion } from "../canvas/objectTextRegions.ts";
 import type { TextWritingMode } from "../types/index.ts";
+import { getEmbeddedFontCss } from "./fontEmbed.ts";
 
-export function drawTextInRegion(
+const XHTML_NS = "http://www.w3.org/1999/xhtml";
+
+function inlineBubbleTextStyle(
+  el: HTMLElement,
+  opts: BubbleTextStyleOptions,
+): void {
+  const vertical = opts.writing === "vertical";
+  Object.assign(el.style, {
+    padding: "0",
+    margin: "0",
+    border: "none",
+    background: "transparent",
+    color: "#1a1a1a",
+    lineHeight: "1.5",
+    overflow: "hidden",
+    resize: "none",
+    outline: "none",
+    boxSizing: "border-box",
+    textAlign: "center",
+    maxWidth: "100%",
+    maxHeight: "100%",
+    width: "auto",
+    height: "auto",
+    whiteSpace: "pre-wrap",
+    fontFamily: textFontFamily(opts.writing),
+    fontSize: `${opts.fontSize}px`,
+    fontWeight: String(opts.fontWeight ?? 400),
+    ...(vertical
+      ? { writingMode: "vertical-rl", textOrientation: "mixed" }
+      : {}),
+  });
+}
+
+export async function drawTextInRegion(
   ctx: CanvasRenderingContext2D,
   text: string,
   region: ObjectTextRegion,
   fontSize: number,
   writing: TextWritingMode,
-): void {
+): Promise<void> {
   if (!text) return;
 
   const weight = region.fontWeight ?? 400;
-  ctx.fillStyle = "#1a1a1a";
-  ctx.font = `${weight} ${fontSize}px ${textFontFamily(writing)}`;
+  const w = Math.max(1, Math.round(region.w));
+  const h = Math.max(1, Math.round(region.h));
+  const styleOpts: BubbleTextStyleOptions = { fontSize, writing, fontWeight: weight };
 
-  const styleOpts = { fontSize, writing, fontWeight: weight };
-  const block = measureBubbleTextBlock(text, styleOpts);
-  const blockLeft = region.x + (region.w - block.width) / 2;
-  const blockTop = region.y + (region.h - block.height) / 2;
+  const raster = await rasterizeBubbleText(text, styleOpts, w, h);
+  ctx.drawImage(raster, region.x, region.y, region.w, region.h);
+}
 
-  if (writing === "vertical") {
-    drawVerticalText(ctx, text, blockLeft, blockTop, block.width, block.height);
-  } else {
-    drawHorizontalText(ctx, text, blockLeft, blockTop, block.width, block.height);
+/** 画面上の吹き出し overlay と同じ CSS でラスタ化 */
+async function rasterizeBubbleText(
+  text: string,
+  opts: BubbleTextStyleOptions,
+  width: number,
+  height: number,
+): Promise<HTMLCanvasElement> {
+  const host = document.createElement("div");
+  host.style.cssText =
+    "position:fixed;left:-10000px;top:0;visibility:hidden;overflow:hidden;pointer-events:none;";
+  host.style.width = `${width}px`;
+  host.style.height = `${height}px`;
+
+  const regionEl = document.createElement("div");
+  Object.assign(regionEl.style, {
+    position: "relative",
+    width: "100%",
+    height: "100%",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+    pointerEvents: "none",
+  });
+
+  const textEl = document.createElement("div");
+  inlineBubbleTextStyle(textEl, opts);
+  textEl.textContent = text.replace(/\r\n?/g, "\n");
+
+  regionEl.appendChild(textEl);
+  host.appendChild(regionEl);
+  document.body.appendChild(host);
+
+  try {
+    await document.fonts.ready;
+    textEl.style.width = `${textEl.offsetWidth}px`;
+    textEl.style.height = `${textEl.offsetHeight}px`;
+
+    const root = host.cloneNode(true) as HTMLDivElement;
+    root.setAttribute("xmlns", XHTML_NS);
+    root.style.visibility = "visible";
+    root.style.position = "static";
+    root.style.left = "";
+    root.style.top = "";
+
+    const fontCss = await getEmbeddedFontCss();
+    const canvas = await rasterizeElementToCanvas(root, width, height, fontCss);
+    assertCanvasExportable(canvas);
+    return canvas;
+  } finally {
+    host.remove();
   }
 }
 
-function drawHorizontalText(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  blockLeft: number,
-  blockTop: number,
-  blockW: number,
-  blockH: number,
-): void {
-  const lines = text.split("\n");
-  if (lines.length === 0) return;
-
-  const lineHeight = blockH / lines.length;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-
-  for (let i = 0; i < lines.length; i++) {
-    const y = blockTop + i * lineHeight + lineHeight / 2;
-    ctx.fillText(lines[i]!, blockLeft + blockW / 2, y);
+function assertCanvasExportable(canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  try {
+    ctx.getImageData(0, 0, 1, 1);
+  } catch {
+    throw new Error("Text raster produced a tainted canvas");
   }
 }
 
-function drawVerticalText(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  blockLeft: number,
-  blockTop: number,
-  blockW: number,
-  blockH: number,
-): void {
-  const paragraphs = text.split("\n");
-  if (paragraphs.length === 0) return;
+function svgToDataUrl(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
 
-  const columnWidth = blockW / paragraphs.length;
-  const maxLen = Math.max(...paragraphs.map((p) => [...p].length), 1);
-  const lineHeight = blockH / maxLen;
+function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Failed to rasterize text"));
+    img.src = url;
+  });
+}
 
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
+async function rasterizeElementToCanvas(
+  root: HTMLElement,
+  width: number,
+  height: number,
+  fontCss: string,
+): Promise<HTMLCanvasElement> {
+  const w = Math.max(1, Math.ceil(width));
+  const h = Math.max(1, Math.ceil(height));
 
-  for (let col = 0; col < paragraphs.length; col++) {
-    const chars = [...paragraphs[col]!];
-    const colCenterX = blockLeft + blockW - (col + 0.5) * columnWidth;
-    for (let row = 0; row < chars.length; row++) {
-      const y = blockTop + row * lineHeight + lineHeight / 2;
-      ctx.fillText(chars[row]!, colCenterX, y);
-    }
-  }
+  const html = new XMLSerializer().serializeToString(root);
+  const svg =
+    `<?xml version="1.0" encoding="UTF-8"?>` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">` +
+    `<defs><style><![CDATA[${fontCss}]]></style></defs>` +
+    `<foreignObject width="100%" height="100%">${html}</foreignObject>` +
+    `</svg>`;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("2d context unavailable");
+
+  const img = await loadImage(svgToDataUrl(svg));
+  ctx.drawImage(img, 0, 0, w, h);
+  return canvas;
 }

@@ -29,6 +29,9 @@ export function loadBitmapObject(
   }
   if (bitmapImages.get(data)) return;
   const img = new Image();
+  if (/^https?:/i.test(data.bitmap)) {
+    img.crossOrigin = "anonymous";
+  }
   img.onload = () => {
     bitmapImages.set(data, img);
     onLoad();

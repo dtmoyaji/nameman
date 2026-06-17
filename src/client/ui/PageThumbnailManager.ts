@@ -1,3 +1,4 @@
+import { preloadTextFonts } from "../core/textFonts.ts";
 import { LayerCanvasManager } from "../canvas/LayerCanvasManager.ts";
 import { renderPageToCanvas, preloadPagesBitmaps } from "../export/pageRender.ts";
 import type { DocumentPage } from "../types/index.ts";
@@ -37,6 +38,9 @@ export class PageThumbnailManager {
     await preloadPagesBitmaps(pages);
     if (gen !== this.generation) return;
 
+    await preloadTextFonts();
+    if (gen !== this.generation) return;
+
     const activeIds = new Set(pages.map((p) => p.id));
     for (const id of this.cache.keys()) {
       if (!activeIds.has(id)) this.cache.delete(id);
@@ -48,11 +52,16 @@ export class PageThumbnailManager {
       const layerMap =
         page.id === currentPageId ? currentLayerMap : this.layerMapForPage(page);
 
-      const canvas = renderPageToCanvas(page, layerMap, {
+      const canvas = await renderPageToCanvas(page, layerMap, {
         showPanels: true,
         maxWidth: THUMB_WIDTH,
       });
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+      let dataUrl: string;
+      try {
+        dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+      } catch {
+        continue;
+      }
       this.cache.set(page.id, dataUrl);
       onPageThumbnail(page.id, dataUrl);
     }

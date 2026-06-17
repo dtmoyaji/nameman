@@ -22,7 +22,7 @@ export async function renderPageToRaster(
   await document.fonts.ready;
   const { width } = page.settings;
   const exportWidth = pdfExportPixelSize(width, page.settings.height).width;
-  return renderPageToCanvas(page, layerCanvases, {
+  return await renderPageToCanvas(page, layerCanvases, {
     showPanels: true,
     maxWidth: exportWidth,
   });

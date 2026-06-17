@@ -1,3 +1,4 @@
+import { getEmbeddedFontCss } from "../export/fontEmbed.ts";
 import type { TextWritingMode } from "../types/index.ts";
 
 /** CSS 用フォントスタック */
@@ -25,7 +26,10 @@ export function preloadTextFonts(): Promise<void> {
 }
 
 async function loadTextFonts(): Promise<void> {
-  if (!document.fonts?.load) return;
+  if (!document.fonts?.load) {
+    await getEmbeddedFontCss();
+    return;
+  }
   const specs = [
     `400 16px "${WEB_FONT_VERTICAL}"`,
     `700 16px "${WEB_FONT_VERTICAL}"`,
@@ -34,4 +38,5 @@ async function loadTextFonts(): Promise<void> {
   ];
   await Promise.allSettled(specs.map((spec) => document.fonts.load(spec)));
   await document.fonts.ready;
+  await getEmbeddedFontCss();
 }

@@ -37,5 +37,8 @@ export async function exportDocumentToPdf(
     pdf.addImage(imgData, "PNG", 0, 0, width, height, undefined, "FAST");
   }
 
-  pdf?.save(`${doc.name}.pdf`);
+  if (pdf) {
+    pdf.setDisplayMode("fullheight");
+    pdf.save(`${doc.name}.pdf`);
+  }
 }

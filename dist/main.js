@@ -33933,6 +33933,9 @@ function loadBitmapObject(data, onLoad) {
   if (bitmapImages.get(data))
     return;
   const img = new Image;
+  if (/^https?:/i.test(data.bitmap)) {
+    img.crossOrigin = "anonymous";
+  }
   img.onload = () => {
     bitmapImages.set(data, img);
     onLoad();
@@ -34233,6 +34236,45 @@ function getPanelLayers(panel, canvases) {
   }).filter((x3) => x3 !== null);
 }
 
+// src/client/export/fontEmbed.ts
+var GOOGLE_FONTS_CSS = "https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&family=Noto+Serif+JP:wght@400;700&display=swap";
+var FONT_URL_RE = /url\(\s*(['"]?)(https:\/\/fonts\.gstatic\.com\/[^)'"]+)\1\s*\)/g;
+var embeddedFontCssPromise = null;
+function getEmbeddedFontCss() {
+  if (!embeddedFontCssPromise) {
+    embeddedFontCssPromise = buildEmbeddedFontCss();
+  }
+  return embeddedFontCssPromise;
+}
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunk = 32768;
+  for (let i4 = 0;i4 < bytes.length; i4 += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i4, i4 + chunk));
+  }
+  return btoa(binary);
+}
+function escapeCdata(text2) {
+  return text2.replace(/\]\]>/g, "]]]]><![CDATA[>");
+}
+async function buildEmbeddedFontCss() {
+  const cssText = await fetch(GOOGLE_FONTS_CSS).then((r2) => r2.text());
+  const urls = [...new Set([...cssText.matchAll(FONT_URL_RE)].map((m4) => m4[2]))];
+  let result = cssText;
+  for (const url of urls) {
+    const buffer = await fetch(url).then((r2) => r2.arrayBuffer());
+    const format = url.includes(".woff2") ? "woff2" : "woff";
+    const dataUri = `url(data:font/${format};base64,${arrayBufferToBase64(buffer)}) format("${format}")`;
+    result = result.replace(new RegExp(`url\\(\\s*['"]?${url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}['"]?\\s*\\)`, "g"), dataUri);
+  }
+  if (/url\(\s*https?:\/\//.test(result)) {
+    console.warn("Font embedding incomplete — falling back to system fonts");
+    return "";
+  }
+  return escapeCdata(result);
+}
+
 // src/client/core/textFonts.ts
 var FONT_VERTICAL = '"Noto Serif JP", "Yu Mincho", "YuMincho", "Hiragino Mincho ProN", "MS Mincho", serif';
 var FONT_HORIZONTAL = '"Noto Sans JP", "Yu Gothic UI", "YuGothic", "Hiragino Sans", "Meiryo", sans-serif';
@@ -34249,8 +34291,10 @@ function preloadTextFonts() {
   return fontsReadyPromise;
 }
 async function loadTextFonts() {
-  if (!document.fonts?.load)
+  if (!document.fonts?.load) {
+    await getEmbeddedFontCss();
     return;
+  }
   const specs = [
     `400 16px "${WEB_FONT_VERTICAL}"`,
     `700 16px "${WEB_FONT_VERTICAL}"`,
@@ -34259,6 +34303,7 @@ async function loadTextFonts() {
   ];
   await Promise.allSettled(specs.map((spec) => document.fonts.load(spec)));
   await document.fonts.ready;
+  await getEmbeddedFontCss();
 }
 
 // src/client/canvas/CanvasRenderer.ts
@@ -34581,85 +34626,119 @@ function objectTextRegion(templateId, w2, h3) {
   }
 }
 
-// src/client/ui/bubbleTextStyle.ts
-var measureEl = null;
-function getMeasureEl() {
-  if (!measureEl) {
-    measureEl = document.createElement("textarea");
-    measureEl.className = "bubble-text-area";
-    measureEl.readOnly = true;
-    measureEl.rows = 1;
-    measureEl.style.position = "fixed";
-    measureEl.style.left = "-10000px";
-    measureEl.style.top = "0";
-    measureEl.style.visibility = "hidden";
-    measureEl.style.pointerEvents = "none";
-    document.body.appendChild(measureEl);
-  }
-  return measureEl;
-}
-function applyBubbleTextStyle(el, opts) {
-  const vertical = opts.writing === "vertical";
-  el.classList.toggle("vertical", vertical);
-  el.style.fontSize = `${opts.fontSize}px`;
-  el.style.fontWeight = String(opts.fontWeight ?? 400);
-  el.style.fontFamily = textFontFamily(opts.writing);
-}
-function measureBubbleTextBlock(text2, opts) {
-  const el = getMeasureEl();
-  applyBubbleTextStyle(el, opts);
-  el.value = text2;
-  return { width: el.offsetWidth, height: el.offsetHeight };
-}
-
 // src/client/export/canvasText.ts
-function drawTextInRegion(ctx, text2, region, fontSize, writing) {
+var XHTML_NS = "http://www.w3.org/1999/xhtml";
+function inlineBubbleTextStyle(el, opts) {
+  const vertical = opts.writing === "vertical";
+  Object.assign(el.style, {
+    padding: "0",
+    margin: "0",
+    border: "none",
+    background: "transparent",
+    color: "#1a1a1a",
+    lineHeight: "1.5",
+    overflow: "hidden",
+    resize: "none",
+    outline: "none",
+    boxSizing: "border-box",
+    textAlign: "center",
+    maxWidth: "100%",
+    maxHeight: "100%",
+    width: "auto",
+    height: "auto",
+    whiteSpace: "pre-wrap",
+    fontFamily: textFontFamily(opts.writing),
+    fontSize: `${opts.fontSize}px`,
+    fontWeight: String(opts.fontWeight ?? 400),
+    ...vertical ? { writingMode: "vertical-rl", textOrientation: "mixed" } : {}
+  });
+}
+async function drawTextInRegion(ctx, text2, region, fontSize, writing) {
   if (!text2)
     return;
   const weight = region.fontWeight ?? 400;
-  ctx.fillStyle = "#1a1a1a";
-  ctx.font = `${weight} ${fontSize}px ${textFontFamily(writing)}`;
+  const w2 = Math.max(1, Math.round(region.w));
+  const h3 = Math.max(1, Math.round(region.h));
   const styleOpts = { fontSize, writing, fontWeight: weight };
-  const block = measureBubbleTextBlock(text2, styleOpts);
-  const blockLeft = region.x + (region.w - block.width) / 2;
-  const blockTop = region.y + (region.h - block.height) / 2;
-  if (writing === "vertical") {
-    drawVerticalText(ctx, text2, blockLeft, blockTop, block.width, block.height);
-  } else {
-    drawHorizontalText(ctx, text2, blockLeft, blockTop, block.width, block.height);
+  const raster = await rasterizeBubbleText(text2, styleOpts, w2, h3);
+  ctx.drawImage(raster, region.x, region.y, region.w, region.h);
+}
+async function rasterizeBubbleText(text2, opts, width, height) {
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:-10000px;top:0;visibility:hidden;overflow:hidden;pointer-events:none;";
+  host.style.width = `${width}px`;
+  host.style.height = `${height}px`;
+  const regionEl = document.createElement("div");
+  Object.assign(regionEl.style, {
+    position: "relative",
+    width: "100%",
+    height: "100%",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+    pointerEvents: "none"
+  });
+  const textEl = document.createElement("div");
+  inlineBubbleTextStyle(textEl, opts);
+  textEl.textContent = text2.replace(/\r\n?/g, `
+`);
+  regionEl.appendChild(textEl);
+  host.appendChild(regionEl);
+  document.body.appendChild(host);
+  try {
+    await document.fonts.ready;
+    textEl.style.width = `${textEl.offsetWidth}px`;
+    textEl.style.height = `${textEl.offsetHeight}px`;
+    const root = host.cloneNode(true);
+    root.setAttribute("xmlns", XHTML_NS);
+    root.style.visibility = "visible";
+    root.style.position = "static";
+    root.style.left = "";
+    root.style.top = "";
+    const fontCss = await getEmbeddedFontCss();
+    const canvas = await rasterizeElementToCanvas(root, width, height, fontCss);
+    assertCanvasExportable(canvas);
+    return canvas;
+  } finally {
+    host.remove();
   }
 }
-function drawHorizontalText(ctx, text2, blockLeft, blockTop, blockW, blockH) {
-  const lines = text2.split(`
-`);
-  if (lines.length === 0)
+function assertCanvasExportable(canvas) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx)
     return;
-  const lineHeight = blockH / lines.length;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  for (let i4 = 0;i4 < lines.length; i4++) {
-    const y3 = blockTop + i4 * lineHeight + lineHeight / 2;
-    ctx.fillText(lines[i4], blockLeft + blockW / 2, y3);
+  try {
+    ctx.getImageData(0, 0, 1, 1);
+  } catch {
+    throw new Error("Text raster produced a tainted canvas");
   }
 }
-function drawVerticalText(ctx, text2, blockLeft, blockTop, blockW, blockH) {
-  const paragraphs = text2.split(`
-`);
-  if (paragraphs.length === 0)
-    return;
-  const columnWidth = blockW / paragraphs.length;
-  const maxLen = Math.max(...paragraphs.map((p3) => [...p3].length), 1);
-  const lineHeight = blockH / maxLen;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  for (let col = 0;col < paragraphs.length; col++) {
-    const chars = [...paragraphs[col]];
-    const colCenterX = blockLeft + blockW - (col + 0.5) * columnWidth;
-    for (let row = 0;row < chars.length; row++) {
-      const y3 = blockTop + row * lineHeight + lineHeight / 2;
-      ctx.fillText(chars[row], colCenterX, y3);
-    }
-  }
+function svgToDataUrl(svg2) {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg2)}`;
+}
+function loadImage(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image;
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Failed to rasterize text"));
+    img.src = url;
+  });
+}
+async function rasterizeElementToCanvas(root, width, height, fontCss) {
+  const w2 = Math.max(1, Math.ceil(width));
+  const h3 = Math.max(1, Math.ceil(height));
+  const html2 = new XMLSerializer().serializeToString(root);
+  const svg2 = `<?xml version="1.0" encoding="UTF-8"?>` + `<svg xmlns="http://www.w3.org/2000/svg" width="${w2}" height="${h3}">` + `<defs><style><![CDATA[${fontCss}]]></style></defs>` + `<foreignObject width="100%" height="100%">${html2}</foreignObject>` + `</svg>`;
+  const canvas = document.createElement("canvas");
+  canvas.width = w2;
+  canvas.height = h3;
+  const ctx = canvas.getContext("2d");
+  if (!ctx)
+    throw new Error("2d context unavailable");
+  const img = await loadImage(svgToDataUrl(svg2));
+  ctx.drawImage(img, 0, 0, w2, h3);
+  return canvas;
 }
 
 // src/client/export/pageRender.ts
@@ -34684,7 +34763,7 @@ function preloadPagesBitmaps(pages) {
     return;
   });
 }
-function renderPageToCanvas(page, layerCanvases, options = {}) {
+async function renderPageToCanvas(page, layerCanvases, options = {}) {
   const { width, height } = page.settings;
   const showPanels = options.showPanels ?? true;
   const scale = options.maxWidth ? options.maxWidth / width : 1;
@@ -34699,10 +34778,11 @@ function renderPageToCanvas(page, layerCanvases, options = {}) {
     activeLayerId: null,
     layerCanvases
   });
-  drawPageText(canvas.getContext("2d"), page, scale);
+  await preloadTextFonts();
+  await drawPageText(canvas.getContext("2d"), page, scale);
   return canvas;
 }
-function drawPageText(ctx, page, scale) {
+async function drawPageText(ctx, page, scale) {
   const pageW = page.settings.width * scale;
   const pageH = page.settings.height * scale;
   for (const panel of page.panels) {
@@ -34739,7 +34819,7 @@ function drawPageText(ctx, page, scale) {
         ctx.rotate(t3.rotation * Math.PI / 180);
         ctx.translate(-cx, -cy);
       }
-      drawTextInRegion(ctx, text2, region, fontSize, page.settings.textWriting);
+      await drawTextInRegion(ctx, text2, region, fontSize, page.settings.textWriting);
       ctx.restore();
     }
   }
@@ -34765,7 +34845,7 @@ async function renderPageToRaster(page, layerCanvases) {
   await document.fonts.ready;
   const { width } = page.settings;
   const exportWidth = pdfExportPixelSize(width, page.settings.height).width;
-  return renderPageToCanvas(page, layerCanvases, {
+  return await renderPageToCanvas(page, layerCanvases, {
     showPanels: true,
     maxWidth: exportWidth
   });
@@ -34797,7 +34877,10 @@ async function exportDocumentToPdf(doc, onProgress) {
     }
     pdf.addImage(imgData, "PNG", 0, 0, width, height, undefined, "FAST");
   }
-  pdf?.save(`${doc.name}.pdf`);
+  if (pdf) {
+    pdf.setDisplayMode("fullheight");
+    pdf.save(`${doc.name}.pdf`);
+  }
 }
 
 // src/client/core/panelLayoutTemplates.ts
@@ -35879,6 +35962,15 @@ class TextEditModal {
   }
 }
 
+// src/client/ui/bubbleTextStyle.ts
+function applyBubbleTextStyle(el, opts) {
+  const vertical = opts.writing === "vertical";
+  el.classList.toggle("vertical", vertical);
+  el.style.fontSize = `${opts.fontSize}px`;
+  el.style.fontWeight = String(opts.fontWeight ?? 400);
+  el.style.fontFamily = textFontFamily(opts.writing);
+}
+
 // src/client/ui/TextOverlayManager.ts
 class TextOverlayManager {
   container;
@@ -36032,6 +36124,9 @@ class PageThumbnailManager {
     await preloadPagesBitmaps(pages);
     if (gen !== this.generation)
       return;
+    await preloadTextFonts();
+    if (gen !== this.generation)
+      return;
     const activeIds = new Set(pages.map((p3) => p3.id));
     for (const id of this.cache.keys()) {
       if (!activeIds.has(id))
@@ -36041,11 +36136,16 @@ class PageThumbnailManager {
       if (gen !== this.generation)
         return;
       const layerMap = page.id === currentPageId ? currentLayerMap : this.layerMapForPage(page);
-      const canvas = renderPageToCanvas(page, layerMap, {
+      const canvas = await renderPageToCanvas(page, layerMap, {
         showPanels: true,
         maxWidth: THUMB_WIDTH
       });
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+      let dataUrl;
+      try {
+        dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+      } catch {
+        continue;
+      }
       this.cache.set(page.id, dataUrl);
       onPageThumbnail(page.id, dataUrl);
     }

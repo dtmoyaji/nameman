@@ -9,6 +9,7 @@ import {
   isTextEditable,
   objectPixelSize,
 } from "../types/index.ts";
+import { preloadTextFonts } from "../core/textFonts.ts";
 import { drawTextInRegion } from "./canvasText.ts";
 
 export interface PageRenderOptions {
@@ -40,11 +41,11 @@ export function preloadPagesBitmaps(pages: DocumentPage[]): Promise<void> {
   return Promise.all(loads).then(() => undefined);
 }
 
-export function renderPageToCanvas(
+export async function renderPageToCanvas(
   page: DocumentPage,
   layerCanvases: Map<string, HTMLCanvasElement>,
   options: PageRenderOptions = {},
-): HTMLCanvasElement {
+): Promise<HTMLCanvasElement> {
   const { width, height } = page.settings;
   const showPanels = options.showPanels ?? true;
   const scale = options.maxWidth ? options.maxWidth / width : 1;
@@ -65,15 +66,16 @@ export function renderPageToCanvas(
     },
   );
 
-  drawPageText(canvas.getContext("2d")!, page, scale);
+  await preloadTextFonts();
+  await drawPageText(canvas.getContext("2d")!, page, scale);
   return canvas;
 }
 
-function drawPageText(
+async function drawPageText(
   ctx: CanvasRenderingContext2D,
   page: DocumentPage,
   scale: number,
-): void {
+): Promise<void> {
   const pageW = page.settings.width * scale;
   const pageH = page.settings.height * scale;
 
@@ -114,7 +116,7 @@ function drawPageText(
         ctx.rotate((t.rotation * Math.PI) / 180);
         ctx.translate(-cx, -cy);
       }
-      drawTextInRegion(ctx, text, region, fontSize, page.settings.textWriting);
+      await drawTextInRegion(ctx, text, region, fontSize, page.settings.textWriting);
       ctx.restore();
     }
   }
