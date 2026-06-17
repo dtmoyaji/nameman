@@ -11,6 +11,7 @@ export const UI_PAGE = {
   save: "保存",
   load: "読込",
   pdf: "PDF",
+  copyImage: "ページを画像コピー",
   add: "追加",
   insert: "挿入",
   delete: "削除",

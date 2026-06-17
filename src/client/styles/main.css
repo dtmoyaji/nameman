@@ -732,6 +732,7 @@ html, body {
 
 .page-file-actions button {
   flex: 1;
+  min-width: 0;
   padding: 6px 4px;
   font-size: 11px;
   background: var(--surface2);
@@ -739,6 +740,12 @@ html, body {
   border-radius: var(--radius);
   color: var(--text);
   cursor: pointer;
+}
+
+.page-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .page-file-actions button:hover {

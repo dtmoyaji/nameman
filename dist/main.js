@@ -18975,6 +18975,7 @@ var UI_PAGE = {
   save: "保存",
   load: "読込",
   pdf: "PDF",
+  copyImage: "ページを画像コピー",
   add: "追加",
   insert: "挿入",
   delete: "削除"
@@ -34883,6 +34884,23 @@ async function exportDocumentToPdf(doc, onProgress) {
   }
 }
 
+// src/client/export/copyPageImage.ts
+async function copyPageImageToClipboard(page, layerCanvases) {
+  await preloadTextFonts();
+  await preloadPagesBitmaps([page]);
+  const canvas = await renderPageToCanvas(page, layerCanvases, { showPanels: true });
+  const blob = await canvasToPngBlob(canvas);
+  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+    throw new Error("Clipboard API unavailable");
+  }
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+}
+function canvasToPngBlob(canvas) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Failed to encode image")), "image/png");
+  });
+}
+
 // src/client/core/panelLayoutTemplates.ts
 var STORAGE_KEY = "nameman-panel-layout-templates";
 function listPanelLayoutTemplates() {
@@ -36258,6 +36276,12 @@ class App {
                 <button type="button" id="btn-save">${UI_PAGE.save}</button>
                 <button type="button" id="btn-load">${UI_PAGE.load}</button>
                 <button type="button" id="btn-pdf">${UI_PAGE.pdf}</button>
+                <button type="button" id="btn-copy-page" class="page-icon-btn" title="${UI_PAGE.copyImage}" aria-label="${UI_PAGE.copyImage}">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <rect x="8" y="2" width="12" height="16" rx="1.5" />
+                    <path d="M4 6h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6z" />
+                  </svg>
+                </button>
                 <input type="file" id="file-input" accept=".json" hidden />
               </div>
               <ul class="page-list" id="page-list"></ul>
@@ -36450,6 +36474,9 @@ class App {
     });
     root.querySelector("#btn-pdf").addEventListener("click", () => {
       this.exportPdf();
+    });
+    root.querySelector("#btn-copy-page").addEventListener("click", () => {
+      this.copyCurrentPageImage();
     });
     const fileInput = root.querySelector("#file-input");
     this.fileInput = fileInput;
@@ -36780,6 +36807,20 @@ class App {
       });
     } finally {
       this.pdfExportOverlay.hide();
+      btn.disabled = false;
+    }
+  }
+  async copyCurrentPageImage() {
+    const page = this.store.getCurrentPage();
+    if (!page)
+      return;
+    const btn = document.querySelector("#btn-copy-page");
+    btn.disabled = true;
+    try {
+      await copyPageImageToClipboard(page, this.layerManager.getMap());
+    } catch {
+      alert("クリップボードへのコピーに失敗しました");
+    } finally {
       btn.disabled = false;
     }
   }

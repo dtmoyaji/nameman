@@ -1,5 +1,6 @@
 import { DocumentStore } from "./core/DocumentStore.ts";
 import { exportDocumentToPdf } from "./export/documentPdf.ts";
+import { copyPageImageToClipboard } from "./export/copyPageImage.ts";
 import { preloadTextFonts } from "./core/textFonts.ts";
 import { findMergeablePanelPartners } from "./core/panelLayouts.ts";
 import {
@@ -109,6 +110,12 @@ export class App {
                 <button type="button" id="btn-save">${UI_PAGE.save}</button>
                 <button type="button" id="btn-load">${UI_PAGE.load}</button>
                 <button type="button" id="btn-pdf">${UI_PAGE.pdf}</button>
+                <button type="button" id="btn-copy-page" class="page-icon-btn" title="${UI_PAGE.copyImage}" aria-label="${UI_PAGE.copyImage}">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <rect x="8" y="2" width="12" height="16" rx="1.5" />
+                    <path d="M4 6h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6z" />
+                  </svg>
+                </button>
                 <input type="file" id="file-input" accept=".json" hidden />
               </div>
               <ul class="page-list" id="page-list"></ul>
@@ -327,6 +334,10 @@ export class App {
 
     root.querySelector("#btn-pdf")!.addEventListener("click", () => {
       void this.exportPdf();
+    });
+
+    root.querySelector("#btn-copy-page")!.addEventListener("click", () => {
+      void this.copyCurrentPageImage();
     });
 
     const fileInput = root.querySelector("#file-input") as HTMLInputElement;
@@ -724,6 +735,21 @@ export class App {
       });
     } finally {
       this.pdfExportOverlay.hide();
+      btn.disabled = false;
+    }
+  }
+
+  private async copyCurrentPageImage(): Promise<void> {
+    const page = this.store.getCurrentPage();
+    if (!page) return;
+
+    const btn = document.querySelector("#btn-copy-page") as HTMLButtonElement;
+    btn.disabled = true;
+    try {
+      await copyPageImageToClipboard(page, this.layerManager.getMap());
+    } catch {
+      alert("クリップボードへのコピーに失敗しました");
+    } finally {
       btn.disabled = false;
     }
   }
